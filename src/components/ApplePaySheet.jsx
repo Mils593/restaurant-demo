@@ -1,5 +1,7 @@
 import { useState, useEffect, useEffectEvent } from "react";
 import ApplePayLogo from "./ApplePayLogo";
+import WalletCards from "./WalletCards";
+import { cardLabel } from "../utils/wallet";
 
 // How long each phase of the simulation lasts, in milliseconds.
 const PHASE_DURATION = { scanning: 1800, processing: 1200, done: 1100 };
@@ -10,11 +12,19 @@ const STATUS = {
   processing: "Processing",
   done: "Done",
   failed: "Face Not Recognized",
+  declined: "Card Declined",
 };
 
-// Add ?faceid=fail to the URL to make the first scan fail.
-function shouldFirstScanFail() {
-  return new URLSearchParams(window.location.search).get("faceid") === "fail";
+// Phases where nothing is running: the customer can change card.
+const IDLE_PHASES = ["ready", "failed", "declined"];
+
+// Phases that come after the face scan.
+const RESULT_PHASES = ["processing", "done", "declined"];
+
+// For tests: ?faceid=fail makes the first scan fail,
+// and ?card=declined makes the bank refuse the first payment.
+function hasUrlFlag(name, value) {
+  return new URLSearchParams(window.location.search).get(name) === value;
 }
 
 function FaceIdGlyph() {
@@ -36,26 +46,37 @@ function FaceIdGlyph() {
   );
 }
 
-function ResultGlyph({ done }) {
+function ResultGlyph({ phase }) {
   return (
-    <svg className={`faceid-result ${done ? "faceid-result--done" : ""}`} viewBox="0 0 80 80" aria-hidden="true">
+    <svg className={`faceid-result faceid-result--${phase}`} viewBox="0 0 80 80" aria-hidden="true">
       <circle className="faceid-ring" cx="40" cy="40" r="35" pathLength="100" />
-      {done && <path className="faceid-check" d="M25 41L36 52L56 30" pathLength="100" />}
+      {phase === "done" && <path className="faceid-check" d="M25 41L36 52L56 30" pathLength="100" />}
+      {phase === "declined" && <path className="faceid-cross" d="M29 29L51 51M51 29L29 51" />}
     </svg>
   );
 }
 
-export default function ApplePaySheet({ amount, onCancel, onPaid }) {
+export default function ApplePaySheet({ amount, card, declinedIds, onPickCard, onDeclined, onCancel, onPaid }) {
   const [phase, setPhase] = useState("ready");
   const [attempts, setAttempts] = useState(0);
+  const [showWallet, setShowWallet] = useState(false);
+  const [triedCard, setTriedCard] = useState(null);
 
-  const canCancel = phase === "ready" || phase === "scanning" || phase === "failed";
+  const isIdle = IDLE_PHASES.includes(phase);
+  const canCancel = isIdle || phase === "scanning";
+  // After a refusal, keep showing the refused card until the customer picks another one.
+  const shownCard = phase === "declined" ? triedCard : card;
 
   const onPhaseEnd = useEffectEvent(() => {
     if (phase === "scanning") {
-      setPhase(attempts === 1 && shouldFirstScanFail() ? "failed" : "processing");
+      setPhase(attempts === 1 && hasUrlFlag("faceid", "fail") ? "failed" : "processing");
     } else if (phase === "processing") {
-      setPhase("done");
+      if (declinedIds.length === 0 && hasUrlFlag("card", "declined")) {
+        onDeclined(card.id);
+        setPhase("declined");
+      } else {
+        setPhase("done");
+      }
     } else if (phase === "done") {
       onPaid();
     }
@@ -69,7 +90,8 @@ export default function ApplePaySheet({ amount, onCancel, onPaid }) {
   }, [phase]);
 
   const onEscape = useEffectEvent(() => {
-    if (canCancel) onCancel();
+    if (showWallet) setShowWallet(false);
+    else if (canCancel) onCancel();
   });
 
   useEffect(() => {
@@ -80,7 +102,29 @@ export default function ApplePaySheet({ amount, onCancel, onPaid }) {
 
   function startScan() {
     setAttempts((n) => n + 1);
+    setTriedCard(card);
     setPhase("scanning");
+  }
+
+  function pickCard(id) {
+    onPickCard(id);
+    setShowWallet(false);
+    setPhase("ready");
+  }
+
+  if (showWallet) {
+    return (
+      <div className="apple-sheet-overlay">
+        <div className="apple-sheet" role="dialog" aria-modal="true" aria-label="Wallet">
+          <WalletCards
+            currentId={shownCard?.id}
+            declinedIds={declinedIds}
+            onPick={pickCard}
+            onBack={() => setShowWallet(false)}
+          />
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -93,13 +137,19 @@ export default function ApplePaySheet({ amount, onCancel, onPaid }) {
           )}
         </div>
 
-        <div className="apple-sheet-card">
-          <span className="apple-sheet-card-art" aria-hidden="true" />
+        <button
+          type="button"
+          className="apple-sheet-card"
+          disabled={!isIdle}
+          onClick={() => setShowWallet(true)}
+        >
+          {shownCard && <span className={`apple-sheet-card-art card-art--${shownCard.id}`} aria-hidden="true" />}
           <span className="method-text">
-            <span className="method-label">Demo Card</span>
-            <span className="method-hint">•••• 4242</span>
+            <span className="method-label">{shownCard ? cardLabel(shownCard) : "No card available"}</span>
+            {isIdle && <span className="method-hint">{shownCard ? "Change card" : "See your cards"}</span>}
           </span>
-        </div>
+          {isIdle && <span className="apple-sheet-chevron" aria-hidden="true">›</span>}
+        </button>
 
         <div className="apple-sheet-total">
           <span>Pay roofood</span>
@@ -107,16 +157,41 @@ export default function ApplePaySheet({ amount, onCancel, onPaid }) {
         </div>
 
         <div className={`apple-sheet-auth apple-sheet-auth--${phase}`}>
-          {phase === "processing" || phase === "done"
-            ? <ResultGlyph done={phase === "done"} />
-            : <FaceIdGlyph />}
+          {RESULT_PHASES.includes(phase) ? <ResultGlyph phase={phase} /> : <FaceIdGlyph />}
           <p className="apple-sheet-status" role="status">{STATUS[phase]}</p>
+          {phase === "declined" && <p className="method-hint">You have not been charged.</p>}
         </div>
 
         {phase === "ready" && (
-          <button type="button" className="apple-pay-btn apple-pay-btn--full" autoFocus onClick={startScan}>
-            Confirm with Face ID
-          </button>
+          <div className="apple-sheet-actions">
+            <button
+              type="button"
+              className="apple-pay-btn apple-pay-btn--full"
+              autoFocus
+              disabled={!card}
+              onClick={startScan}
+            >
+              Confirm with Face ID
+            </button>
+            {!card && (
+              <button type="button" className="apple-sheet-link" onClick={onCancel}>Use another method</button>
+            )}
+          </div>
+        )}
+        {phase === "declined" && (
+          <div className="apple-sheet-actions">
+            {card && (
+              <button
+                type="button"
+                className="apple-pay-btn apple-pay-btn--full"
+                autoFocus
+                onClick={() => setShowWallet(true)}
+              >
+                Choose another card
+              </button>
+            )}
+            <button type="button" className="apple-sheet-link" onClick={onCancel}>Use another method</button>
+          </div>
         )}
         {phase === "failed" && (
           <div className="apple-sheet-actions">

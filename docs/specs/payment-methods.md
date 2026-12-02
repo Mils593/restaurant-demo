@@ -52,11 +52,21 @@ Il n'y a pas encore de mesure de départ, donc pas d'objectif chiffré.
 - **US8.** En tant que client, une fois mon paiement réussi, j'ouvre le suivi de ma commande, afin de savoir où elle en est.
 - **US9.** En tant que client, je peux retourner au menu puis revenir au suivi, sans perdre ma commande.
 
-Les trois releases sont livrées ensemble dans la première version.
+### Release 4 : choisir sa carte dans le Wallet (simulé)
+
+- **US10.** En tant qu'utilisateur Apple, je vois les cartes bancaires de mon Wallet et j'en choisis une, afin de payer avec la carte la plus adaptée.
+- **US11.** En tant qu'utilisateur Apple, si ma carte est refusée, je peux en choisir une autre, afin de ne pas perdre ma commande.
+- **US12.** En tant qu'utilisateur Apple, je vois sur mon reçu la carte utilisée.
+
+Les releases 1 à 3 sont livrées ensemble. La release 4 est livrée juste après, dans sa propre PR.
 
 ### Hors périmètre
 
 - Tout vrai paiement : pas de prestataire de paiement, pas de vrai Apple Pay, aucun débit.
+- La lecture du vrai Wallet. Un site web n'y a pas accès : avec le vrai Apple Pay, c'est Apple qui affiche les cartes.
+- La carte Ticket Resto dans le Wallet. Elle reste une case à part.
+- Le partage d'un paiement Apple Pay entre deux cartes du Wallet.
+- Une carte conseillée par l'application.
 - Le solde de la carte Ticket Resto.
 - Les jours où le Ticket Resto n'est pas accepté (dimanche, jours fériés).
 - Garder la commande après un rechargement de la page (le panier ne le fait pas non plus).
@@ -77,8 +87,14 @@ flowchart TD
     G -->|Oui, par carte| D
     G -->|Oui, par Apple Pay| E
     D --> H
-    E --> I[Animation Face ID]
-    I -->|Reconnu| J[Paiement réussi]
+    E -->|Toucher la carte| M[Liste des cartes du Wallet]
+    M -->|Carte choisie, ou retour| E
+    E -->|Valider| I[Animation Face ID]
+    I -->|Reconnu| N{Réponse de la banque}
+    N -->|Acceptée| J[Paiement réussi]
+    N -->|Refusée| O[Carte refusée]
+    O -->|Autre carte| M
+    O -->|Autre mode| C
     I -->|Non reconnu| K[Réessayer ou changer de mode]
     K -->|Réessayer| I
     K -->|Changer| C
@@ -96,8 +112,9 @@ L'interface reste en anglais, comme le reste de l'application.
 | **Payment Method** (nouveau) | Case « Ticket Resto card », puis choix entre Apple Pay et Bank card. Le montant pris en charge par chaque mode est affiché. | Continue, ou Pay with Apple Pay |
 | **Ticket Resto Card** (nouveau) | Formulaire carte, montant payé par Ticket Resto | Continue, ou Pay |
 | Payment Details (existant) | Formulaire carte bancaire, montant à payer | Pay |
-| **Feuille Apple Pay** (nouveau) | Carte de démo, montant, bouton Face ID, animation | Confirm with Face ID |
-| Payment Successful (modifié) | Reçu, avec le montant payé par chaque mode | **Track My Order** (remplace « Start New Order ») |
+| **Feuille Apple Pay** (nouveau) | Carte choisie, montant, bouton Face ID, animation | Confirm with Face ID |
+| **Wallet** (nouveau) | Liste des cartes : nom et quatre derniers chiffres. Les cartes inutilisables sont grisées. | Toucher une carte |
+| Payment Successful (modifié) | Reçu, avec le montant payé par chaque mode et la carte du Wallet utilisée | **Track My Order** (remplace « Start New Order ») |
 | **Order tracking** (nouveau) | Quatre étapes : Order confirmed, Preparing your food, On its way, Delivered | Back to Menu |
 
 ### Animation Face ID
@@ -115,6 +132,18 @@ L'interface reste en anglais, comme le reste de l'application.
 - **R4.** Les montants sont calculés en centimes. La somme des deux paiements est toujours égale au total.
 - **R5.** Le panier se vide dès que le paiement est réussi.
 - **R6.** Aucun numéro de carte n'est enregistré.
+- **R7.** Un paiement Apple Pay utilise une seule carte du Wallet.
+- **R8.** La première carte utilisable est choisie par défaut.
+- **R9.** On ne peut pas changer de carte pendant le scan, le traitement et la validation.
+- **R10.** Une carte refusée reste grisée jusqu'à la fermeture de la fenêtre de paiement.
+
+### Wallet de démo
+
+| Carte | État |
+| --- | --- |
+| Visa •••• 4242 | Valide, choisie par défaut |
+| Mastercard •••• 4444 | Valide |
+| Visa •••• 1881 | Expirée |
 
 ## Edge Cases
 
@@ -128,6 +157,11 @@ L'interface reste en anglais, comme le reste de l'application.
 | Numéro de carte incomplet | Bouton de paiement désactivé. |
 | Face ID non reconnu | « Face Not Recognized », avec Try Again et Use another method. Aucun débit. |
 | Annulation de la feuille Apple Pay (Cancel ou touche Échap) | Retour au choix du mode. Aucun débit. Le panier est conservé. |
+| Carte du Wallet expirée | Grisée, avec « Expired ». Impossible à choisir. |
+| Carte du Wallet refusée par la banque | « Card Declined », avec Choose another card et Use another method. Rien n'est débité, même avec un Ticket Resto. |
+| Apple Pay annulé puis rouvert | La carte choisie et les cartes refusées sont conservées. |
+| Aucune carte utilisable dans le Wallet | « No card available », bouton Face ID désactivé, et Use another method. |
+| Touche Échap dans la liste des cartes | Retour à la feuille Apple Pay, sans changer de carte. |
 | Ticket Resto validé, puis Apple Pay annulé | Rien n'est débité : les deux paiements partent ensemble, à la fin. |
 | Fermeture pendant le traitement | Impossible, pour éviter un double paiement. |
 | Fermeture après le paiement | La commande est gardée, le panier est vide. Le suivi reste accessible depuis l'en-tête. |
@@ -139,6 +173,8 @@ L'interface reste en anglais, comme le reste de l'application.
 
 **Pour tester l'échec Face ID**, ajouter `?faceid=fail` à l'adresse de la page : le premier scan échoue, le suivant réussit.
 
+**Pour tester le refus de la carte**, ajouter `?card=declined` : le premier paiement est refusé, le suivant est accepté. Pour tester les deux : `?faceid=fail&card=declined`.
+
 ## Tracking Plan
 
 L'application n'a pas encore d'outil de mesure : ces événements sont définis mais **pas encore codés**.
@@ -148,6 +184,8 @@ L'application n'a pas encore d'outil de mesure : ces événements sont définis 
 | `payment_started` | Clic sur « Proceed to Payment » | `total`, `item_count` | Départ de la conversion |
 | `payment_method_confirmed` | Validation du choix du mode | `methods`, `meal_card_amount`, `rest_amount` | Modes préférés |
 | `face_id_result` | Fin du scan | `result` (success ou failed), `attempt` | Fiabilité d'Apple Pay |
+| `wallet_card_changed` | Choix d'une autre carte dans le Wallet | `card_position`, `reason` (choice ou declined) | Usage du choix de carte |
+| `wallet_card_declined` | Carte refusée par la banque | `attempt` | Part des paiements refusés |
 | `payment_cancelled` | Fermeture avant paiement | `step`, `methods` | Où les clients abandonnent |
 | `payment_succeeded` | Affichage du reçu | `methods`, `total`, `duration_s` | Conversion et temps de paiement |
 | `order_tracking_opened` | Ouverture du suivi | `source` (receipt ou header) | Usage du suivi |
