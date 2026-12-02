@@ -26,8 +26,8 @@ export default function App() {
     setCart(addItem(cart, dish));
   }
 
-  function removeFromCart(id) {
-    setCart(cart.filter((item) => item.id === id));
+  function removeFromCart(index) {
+    setCart(cart.filter((_, i) => i !== index));
   }
 
   const cartCount = cartItemCount(cart);
