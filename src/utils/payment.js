@@ -10,10 +10,13 @@ export function splitPayment(total, useMealCard) {
 }
 
 // Lists what was paid with each method, for the receipt.
-export function listPayments({ mealCard, rest }, restMethod) {
+// restDetail is optional: it tells which Wallet card was used.
+export function listPayments({ mealCard, rest }, restMethod, restDetail) {
   const payments = [];
   if (mealCard > 0) payments.push({ method: "mealCard", amount: mealCard });
-  if (rest > 0) payments.push({ method: restMethod, amount: rest });
+  if (rest > 0) {
+    payments.push({ method: restMethod, amount: rest, ...(restDetail && { detail: restDetail }) });
+  }
   return payments;
 }
 

@@ -4,6 +4,7 @@ import CardForm from "./CardForm";
 import ApplePaySheet from "./ApplePaySheet";
 import { cartSubtotal } from "../utils/cartQuantity";
 import { splitPayment, listPayments } from "../utils/payment";
+import { WALLET_CARDS, cardLabel, selectedCard } from "../utils/wallet";
 
 const EMPTY_CARD = { name: "", number: "", expiry: "", cvv: "" };
 
@@ -37,10 +38,14 @@ export default function PaymentModal({ cart, onClose, onPaid, onTrackOrder }) {
   const [restMethod, setRestMethod] = useState("applePay");
   const [mealCard, setMealCard] = useState(EMPTY_CARD);
   const [bankCard, setBankCard] = useState(EMPTY_CARD);
+  // Kept here so they survive closing and reopening the Apple Pay sheet.
+  const [pickedCardId, setPickedCardId] = useState(null);
+  const [declinedCardIds, setDeclinedCardIds] = useState([]);
   // The paid order. The cart is emptied after payment, so the receipt reads from here.
   const [order, setOrder] = useState(null);
 
   const split = splitPayment(total, useMealCard);
+  const walletCard = selectedCard(WALLET_CARDS, pickedCardId, declinedCardIds);
   const isApplePayOpen = step === "applePay";
 
   function completePayment() {
@@ -49,7 +54,11 @@ export default function PaymentModal({ cart, onClose, onPaid, onTrackOrder }) {
       placedAt: Date.now(),
       items: cart,
       total,
-      payments: listPayments(split, restMethod),
+      payments: listPayments(
+        split,
+        restMethod,
+        restMethod === "applePay" && walletCard ? cardLabel(walletCard) : undefined
+      ),
     };
     setOrder(paidOrder);
     setStep("success");
@@ -182,9 +191,9 @@ export default function PaymentModal({ cart, onClose, onPaid, onTrackOrder }) {
                 ))}
               </ul>
               <div className="modal-totals">
-                {order.payments.map(({ method, amount }) => (
+                {order.payments.map(({ method, amount, detail }) => (
                   <div key={method} className="modal-totals-row">
-                    <span>{METHOD_LABELS[method]}</span><span>€{amount.toFixed(2)}</span>
+                    <span>{METHOD_LABELS[method]}{detail && ` (${detail})`}</span><span>€{amount.toFixed(2)}</span>
                   </div>
                 ))}
                 <div className="modal-totals-row modal-totals-total">
@@ -203,6 +212,10 @@ export default function PaymentModal({ cart, onClose, onPaid, onTrackOrder }) {
       {isApplePayOpen && (
         <ApplePaySheet
           amount={split.rest}
+          card={walletCard}
+          declinedIds={declinedCardIds}
+          onPickCard={setPickedCardId}
+          onDeclined={(id) => setDeclinedCardIds((ids) => [...ids, id])}
           onCancel={() => setStep("method")}
           onPaid={completePayment}
         />
