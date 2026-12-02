@@ -1,17 +1,17 @@
 import { useState, useEffect, useEffectEvent } from "react";
 import ApplePayLogo from "./ApplePayLogo";
 import WalletCards from "./WalletCards";
+import FaceCamera from "./FaceCamera";
 import { cardLabel } from "../utils/wallet";
+import { SCAN_FAILURES } from "../utils/faceScan";
 
-// How long each phase of the simulation lasts, in milliseconds.
-const PHASE_DURATION = { scanning: 1800, processing: 1200, done: 1100 };
+// How long each simulated phase lasts, in milliseconds. The scan lasts as long as the camera needs.
+const PHASE_DURATION = { processing: 1200, done: 1100 };
 
 const STATUS = {
   ready: "Face ID",
-  scanning: "Scanning…",
   processing: "Processing",
   done: "Done",
-  failed: "Face Not Recognized",
   declined: "Card Declined",
 };
 
@@ -61,6 +61,8 @@ export default function ApplePaySheet({ amount, card, declinedIds, onPickCard, o
   const [attempts, setAttempts] = useState(0);
   const [showWallet, setShowWallet] = useState(false);
   const [triedCard, setTriedCard] = useState(null);
+  const [isCameraReady, setIsCameraReady] = useState(false);
+  const [failure, setFailure] = useState(null);
 
   const isIdle = IDLE_PHASES.includes(phase);
   const canCancel = isIdle || phase === "scanning";
@@ -68,9 +70,7 @@ export default function ApplePaySheet({ amount, card, declinedIds, onPickCard, o
   const shownCard = phase === "declined" ? triedCard : card;
 
   const onPhaseEnd = useEffectEvent(() => {
-    if (phase === "scanning") {
-      setPhase(attempts === 1 && hasUrlFlag("faceid", "fail") ? "failed" : "processing");
-    } else if (phase === "processing") {
+    if (phase === "processing") {
       if (declinedIds.length === 0 && hasUrlFlag("card", "declined")) {
         onDeclined(card.id);
         setPhase("declined");
@@ -103,7 +103,24 @@ export default function ApplePaySheet({ amount, card, declinedIds, onPickCard, o
   function startScan() {
     setAttempts((n) => n + 1);
     setTriedCard(card);
+    setIsCameraReady(false);
     setPhase("scanning");
+  }
+
+  function failScan(reason) {
+    setFailure(reason);
+    setPhase("failed");
+  }
+
+  function acceptFace() {
+    if (attempts === 1 && hasUrlFlag("faceid", "fail")) failScan("noFace");
+    else setPhase("processing");
+  }
+
+  function statusText() {
+    if (phase === "scanning") return isCameraReady ? "Looking for your face…" : "Starting camera…";
+    if (phase === "failed") return SCAN_FAILURES[failure].title;
+    return STATUS[phase];
   }
 
   function pickCard(id) {
@@ -157,9 +174,19 @@ export default function ApplePaySheet({ amount, card, declinedIds, onPickCard, o
         </div>
 
         <div className={`apple-sheet-auth apple-sheet-auth--${phase}`}>
-          {RESULT_PHASES.includes(phase) ? <ResultGlyph phase={phase} /> : <FaceIdGlyph />}
-          <p className="apple-sheet-status" role="status">{STATUS[phase]}</p>
-          {phase === "declined" && <p className="method-hint">You have not been charged.</p>}
+          {phase === "scanning" && (
+            <FaceCamera onReady={() => setIsCameraReady(true)} onFound={acceptFace} onFailed={failScan} />
+          )}
+          {RESULT_PHASES.includes(phase) && <ResultGlyph phase={phase} />}
+          {(phase === "ready" || phase === "failed") && <FaceIdGlyph />}
+          <p className="apple-sheet-status" role="status">{statusText()}</p>
+          {phase === "ready" && card && (
+            <p className="apple-sheet-help">Your camera checks for a face. Nothing is recorded or sent.</p>
+          )}
+          {phase === "failed" && <p className="apple-sheet-help">{SCAN_FAILURES[failure].help}</p>}
+          {(phase === "failed" || phase === "declined") && (
+            <p className="apple-sheet-help">You have not been charged.</p>
+          )}
         </div>
 
         {phase === "ready" && (
